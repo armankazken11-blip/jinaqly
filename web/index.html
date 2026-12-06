@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7f2">
+    <title>Jinaqly — личные финансы</title>
+    <link rel="stylesheet" href="/assets/style.css">
+    <script src="/assets/app.js" defer></script>
+</head>
+<body>
+    <header class="site-header">
+        <a class="brand" href="/" aria-label="Jinaqly, главная"><span aria-hidden="true">J</span>Jinaqly</a>
+        <button class="outline" id="logout" type="button" hidden>Выйти</button>
+    </header>
+
+    <main>
+        <section class="welcome" id="welcome">
+            <div class="intro">
+                <div class="intro-copy">
+                    <p class="intro-label">Личные финансы и бизнес</p>
+                    <h1>Деньги<br>под контролем.</h1>
+                    <p>Доходы, расходы и накопления в одном кабинете.</p>
+                </div>
+                <div class="mark" aria-hidden="true"><span>J</span></div>
+            </div>
+
+            <div class="auth">
+                <div class="auth-inner">
+                    <nav class="switcher" aria-label="Вход и регистрация">
+                        <button id="show-login" type="button" aria-pressed="true">Вход</button>
+                        <button id="show-register" type="button" aria-pressed="false">Регистрация</button>
+                    </nav>
+
+                    <form id="login-form">
+                        <h2>Вход в Jinaqly</h2>
+                        <div class="field">
+                            <label for="login-email">Электронная почта</label>
+                            <input id="login-email" name="email" type="email" autocomplete="username" required>
+                        </div>
+                        <div class="field">
+                            <label for="login-password">Пароль</label>
+                            <input id="login-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128">
+                        </div>
+                        <p class="notice" role="status" aria-live="polite"></p>
+                        <button class="primary" type="submit">Войти</button>
+                    </form>
+
+                    <form id="register-form" hidden>
+                        <h2>Создать аккаунт</h2>
+                        <div class="field">
+                            <label for="register-name">Имя</label>
+                            <input id="register-name" name="full_name" autocomplete="name" required maxlength="100">
+                        </div>
+                        <div class="field">
+                            <label for="register-email">Электронная почта</label>
+                            <input id="register-email" name="email" type="email" autocomplete="username" required>
+                        </div>
+                        <div class="field">
+                            <label for="register-password">Пароль</label>
+                            <input id="register-password" name="password" type="password" autocomplete="new-password" aria-describedby="password-hint" required minlength="8" maxlength="128">
+                            <span id="password-hint">Минимум 8 символов</span>
+                        </div>
+                        <p class="notice" role="status" aria-live="polite"></p>
+                        <button class="primary" type="submit">Зарегистрироваться</button>
+                    </form>
+                </div>
+            </div>
+        </section>
+
+        <section class="dashboard" id="dashboard" hidden>
+            <div class="dashboard-intro">
+                <p class="intro-label">Личный кабинет</p>
+                <h1>Привет, <span id="profile-name"></span>!</h1>
+            </div>
+            <div class="dashboard-cards">
+                <article class="card">
+                    <h2>Профиль</h2>
+                    <dl>
+                        <dt>Электронная почта</dt>
+                        <dd id="profile-email"></dd>
+                    </dl>
+                </article>
+                <article class="card">
+                    <h2>Финансы</h2>
+                    <p>Счета и операции появятся после подключения учёта.</p>
+                </article>
+            </div>
+        </section>
+    </main>
+</body>
+</html>
