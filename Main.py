@@ -1,5 +1,4 @@
-﻿import os
-from pathlib import Path
+﻿from pathlib import Path
 from secrets import token_urlsafe
 
 import psycopg
@@ -39,7 +38,7 @@ def connect():
         host="localhost",
         port=5432,
         dbname="Jinaqly",
-        user="postgres", password=os.environ["DB_PASSWORD"],
+        user="postgres", password="Armanloh1",
         row_factory=dict_row,
     )
 
@@ -127,5 +126,3 @@ def profile(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
         raise HTTPException(status_code=401, detail="Р’РѕР№РґРё РІ Р°РєРєР°СѓРЅС‚ СЃРЅРѕРІР°")
 
     return user
-
-
