@@ -1,92 +1,21 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f5f7f2">
-    <title>Jinaqly — личные финансы</title>
-    <link rel="stylesheet" href="/assets/style.css">
-    <script src="/assets/app.js" defer></script>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jinaqly — личные финансы</title><link rel="stylesheet" href="/assets/style.css"><script defer src="/assets/app.js"></script>
 </head>
 <body>
-    <header class="site-header">
-        <a class="brand" href="/" aria-label="Jinaqly, главная"><span aria-hidden="true">J</span>Jinaqly</a>
-        <button class="outline" id="logout" type="button" hidden>Выйти</button>
-    </header>
-
-    <main>
-        <section class="welcome" id="welcome">
-            <div class="intro">
-                <div class="intro-copy">
-                    <p class="intro-label">Личные финансы и бизнес</p>
-                    <h1>Деньги<br>под контролем.</h1>
-                    <p>Доходы, расходы и накопления в одном кабинете.</p>
-                </div>
-                <div class="mark" aria-hidden="true"><span>J</span></div>
-            </div>
-
-            <div class="auth">
-                <div class="auth-inner">
-                    <nav class="switcher" aria-label="Вход и регистрация">
-                        <button id="show-login" type="button" aria-pressed="true">Вход</button>
-                        <button id="show-register" type="button" aria-pressed="false">Регистрация</button>
-                    </nav>
-
-                    <form id="login-form">
-                        <h2>Вход в Jinaqly</h2>
-                        <div class="field">
-                            <label for="login-email">Электронная почта</label>
-                            <input id="login-email" name="email" type="email" autocomplete="username" required>
-                        </div>
-                        <div class="field">
-                            <label for="login-password">Пароль</label>
-                            <input id="login-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128">
-                        </div>
-                        <p class="notice" role="status" aria-live="polite"></p>
-                        <button class="primary" type="submit">Войти</button>
-                    </form>
-
-                    <form id="register-form" hidden>
-                        <h2>Создать аккаунт</h2>
-                        <div class="field">
-                            <label for="register-name">Имя</label>
-                            <input id="register-name" name="full_name" autocomplete="name" required maxlength="100">
-                        </div>
-                        <div class="field">
-                            <label for="register-email">Электронная почта</label>
-                            <input id="register-email" name="email" type="email" autocomplete="username" required>
-                        </div>
-                        <div class="field">
-                            <label for="register-password">Пароль</label>
-                            <input id="register-password" name="password" type="password" autocomplete="new-password" aria-describedby="password-hint" required minlength="8" maxlength="128">
-                            <span id="password-hint">Минимум 8 символов</span>
-                        </div>
-                        <p class="notice" role="status" aria-live="polite"></p>
-                        <button class="primary" type="submit">Зарегистрироваться</button>
-                    </form>
-                </div>
-            </div>
-        </section>
-
-        <section class="dashboard" id="dashboard" hidden>
-            <div class="dashboard-intro">
-                <p class="intro-label">Личный кабинет</p>
-                <h1>Привет, <span id="profile-name"></span>!</h1>
-            </div>
-            <div class="dashboard-cards">
-                <article class="card">
-                    <h2>Профиль</h2>
-                    <dl>
-                        <dt>Электронная почта</dt>
-                        <dd id="profile-email"></dd>
-                    </dl>
-                </article>
-                <article class="card">
-                    <h2>Финансы</h2>
-                    <p>Счета и операции появятся после подключения учёта.</p>
-                </article>
-            </div>
-        </section>
-    </main>
-</body>
-</html>
+<section id="auth" class="auth" hidden>
+  <div class="auth-brand"><div class="brand"><span class="logo">J</span> Jinaqly</div><h1>Твои деньги.<br>Твои возможности.</h1><p>Управляй финансами, следи за расходами и двигайся к своим целям.</p></div>
+  <div class="auth-side"><form id="authForm" class="auth-card"><div class="brand mobile-brand"><span class="logo">J</span> Jinaqly</div><h2 id="authTitle">Вход в аккаунт</h2><p class="muted" id="authSubtitle">Добро пожаловать!</p><label id="nameField" hidden>Имя и фамилия<input id="fullName" autocomplete="name" minlength="4" maxlength="100"></label><label>Email<input id="email" type="email" autocomplete="email" required></label><label>Пароль<input id="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required></label><p id="authError" class="error" role="alert"></p><button id="authSubmit" class="primary" type="submit">Войти</button><button id="switchAuth" type="button" class="link">Нет аккаунта? Зарегистрироваться</button></form></div>
+</section>
+<div id="app" class="layout" hidden>
+  <aside class="sidebar"><div class="brand"><span class="logo">J</span> Jinaqly</div><div class="workspace"><span class="workspace-icon">₸</span><div><strong>Личные финансы</strong><small>Мой кабинет</small></div></div><div class="nav-label">УПРАВЛЕНИЕ</div><nav id="nav"><button data-page="dashboard" class="active"><span>▦</span> Главная</button><button data-page="accounts"><span>▤</span> Счета</button><button data-page="transactions"><span>⇄</span> Операции</button><button data-page="analytics"><span>▥</span> Аналитика</button><button data-page="savings"><span>◎</span> Накопления</button><button data-page="debts"><span>≋</span> Долги</button><div class="nav-label">БИЗНЕС</div><button data-page="business"><span>▣</span> Бизнес и аналитика</button><button data-page="employees"><span>♙</span> Сотрудники</button><div class="nav-label">АККАУНТ</div><button data-page="profile"><span>⚙</span> Профиль</button></nav><div class="sidebar-bottom"><div class="avatar" id="avatar">J</div><div class="user-info"><strong id="sidebarName">Пользователь</strong><small>Личный аккаунт</small></div><button id="logout" class="icon-btn" aria-label="Выйти" title="Выйти">↪</button></div></aside>
+  <main><header class="top"><div><p class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</p><h1 id="pageTitle">Главная</h1></div><button class="primary" id="addOperation">＋ Добавить операцию</button></header>
+  <section id="dashboard" class="page"><div class="welcome"><h2 id="greeting">Добро пожаловать!</h2><p id="today" class="muted"></p></div><div class="balance"><div><p>Общий баланс</p><h2>— ₸</h2><small>После подключения счетов</small></div><div class="balance-mark">₸</div></div><div class="metrics"><article class="panel metric"><div class="metric-icon income">↗</div><p>Доходы</p><h3>— ₸</h3><small>За текущий месяц</small></article><article class="panel metric"><div class="metric-icon expense">↘</div><p>Расходы</p><h3>— ₸</h3><small>За текущий месяц</small></article><article class="panel metric"><div class="metric-icon neutral">◎</div><p>Накопления</p><h3>— ₸</h3><small>Всего</small></article></div><div class="lower"><article class="panel"><div class="panel-head"><h3>Мои счета</h3><button class="link" data-go="accounts">Все счета →</button></div><div class="empty"><span>▤</span><strong>Счета ещё не подключены</strong><p>Здесь появятся банковские счета и наличные.</p></div></article><article class="panel"><div class="panel-head"><h3>Последние операции</h3><button class="link" data-go="transactions">Все операции →</button></div><div class="empty"><span>⇄</span><strong>История пока недоступна</strong><p>Здесь будут отображаться доходы и расходы.</p></div></article></div><p class="development">Версия этапа 3 · Авторизация подключена к API. Финансовые разделы пока являются интерфейсом.</p></section>
+  <section id="placeholder" class="page" hidden><article class="panel"><div class="empty large"><span id="placeholderIcon">▤</span><h2 id="placeholderTitle"></h2><p id="placeholderText"></p><button class="secondary" data-go="dashboard">На главную</button></div></article></section>
+  <section id="profile" class="page" hidden><article class="panel profile-card"><h2>Мой профиль</h2><p class="muted">Данные из аккаунта Jinaqly</p><dl><dt>Имя и фамилия</dt><dd id="profileName"></dd><dt>Email</dt><dd id="profileEmail"></dd><dt>ID пользователя</dt><dd id="profileId"></dd></dl><button class="secondary" id="profileLogout">Выйти из аккаунта</button></article></section></main>
+</div>
+<dialog id="operationDialog"><form id="operationForm"><div class="panel-head"><h2>Новая операция</h2><button id="closeDialog" type="button" class="icon-btn" aria-label="Закрыть">×</button></div><p class="muted">Выбери тип и заполни данные операции.</p><div class="type-tabs" id="typeTabs"><button type="button" data-type="income" class="active">Доход</button><button type="button" data-type="expense">Расход</button><button type="button" data-type="transfer">Перевод</button></div><label>Сумма, ₸<input type="number" min="0.01" step="0.01" placeholder="0.00" required></label><label id="accountLabel">Счёт<select disabled><option>Счета ещё не подключены</option></select></label><label id="toAccount" hidden>На счёт<select disabled><option>Счета ещё не подключены</option></select></label><label id="categoryLabel">Категория<select disabled><option>Категории ещё не подключены</option></select></label><label>Комментарий<input maxlength="200" placeholder="Необязательно"></label><p class="development">Сохранение будет доступно после подключения API счетов и операций.</p><button class="primary" type="submit" disabled>Сохранить операцию</button></form></dialog>
+<div id="loading" class="loading"><span class="logo">J</span><p>Загрузка Jinaqly…</p></div>
+</body></html>
