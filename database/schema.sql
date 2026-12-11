@@ -57,3 +57,11 @@ LEFT JOIN transactions AS t ON t.user_id = a.user_id AND t.account_id = a.id
 GROUP BY a.id;
 
 COMMIT;
+
+CREATE TABLE jinaqly.auth_sessions (
+    id SERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES jinaqly.users(id) ON DELETE CASCADE,
+    refresh_hash TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL
+);

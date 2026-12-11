@@ -1,14 +1,16 @@
-﻿import os
-from datetime import date
+import os
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
+from threading import Lock
 from typing import Literal
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.errors import UniqueViolation, IntegrityError
-from fastapi import FastAPI, Depends, HTTPException, Response
+from fastapi import FastAPI, Depends, HTTPException, Response, Cookie
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +22,10 @@ app = FastAPI(title="Jinaqly API")
 password_hash = PasswordHash.recommended()
 security = HTTPBearer(auto_error=False)
 sessions = {}
+sessions_lock = Lock()
+
+ACCESS_TOKEN_MINUTES = 15
+REFRESH_TOKEN_DAYS = 30
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 app.mount("/assets", StaticFiles(directory=WEB_DIR), name="assets")
@@ -31,7 +37,7 @@ def connect():
         port=5432,
         dbname="Jinaqly",
         user="postgres",
-        password=os.environ["Armanloh1"],
+        password=os.environ["DB_PASSWORD"],
         row_factory=dict_row
     )
 
@@ -120,8 +126,50 @@ def register(data: RegisterData):
         )
 
 
+def hash_token(token):
+    return sha256(token.encode()).hexdigest()
+
+
+def create_access_token(user_id, session_id):
+    token = token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+
+    with sessions_lock:
+        expired = [
+            key for key, value in sessions.items()
+            if value["expires_at"] <= now
+        ]
+
+        for key in expired:
+            sessions.pop(key, None)
+
+        sessions[token] = {
+            "user_id": user_id,
+            "session_id": session_id,
+            "expires_at": now + timedelta(
+                minutes=ACCESS_TOKEN_MINUTES
+            )
+        }
+
+    return token
+
+
+def set_refresh_cookie(response, token, expires_at):
+    response.set_cookie(
+        key="refresh_token",
+        value=token,
+        expires=expires_at,
+        httponly=True,
+        samesite="strict",
+        secure=False,
+        path="/"
+    )
+
+    response.headers["Cache-Control"] = "no-store"
+
+
 @app.post("/login")
-def login(data: LoginData):
+def login(data: LoginData, response: Response):
     email = str(data.email).strip().lower()
 
     with connect() as conn:
@@ -143,22 +191,122 @@ def login(data: LoginData):
             "Неверный email или пароль"
         )
 
-    token = token_urlsafe(32)
-    sessions[token] = user["id"]
+    refresh_token = token_urlsafe(48)
+
+    expires_at = datetime.now(timezone.utc) + timedelta(
+        days=REFRESH_TOKEN_DAYS
+    )
+
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO jinaqly.auth_sessions
+                    (user_id, refresh_hash, expires_at)
+                VALUES (%s, %s, %s)
+                RETURNING id
+            """, (
+                user["id"],
+                hash_token(refresh_token),
+                expires_at
+            ))
+
+            session_id = cur.fetchone()["id"]
+
+    token = create_access_token(user["id"], session_id)
+
+    set_refresh_cookie(response, refresh_token, expires_at)
 
     return {
         "access_token": token,
-        "token_type": "bearer"
+        "token_type": "bearer",
+        "expires_in": ACCESS_TOKEN_MINUTES * 60
+    }
+
+
+@app.post("/refresh")
+def refresh(
+    response: Response,
+    refresh_token: str | None = Cookie(default=None)
+):
+    if not refresh_token:
+        raise HTTPException(401, "Refresh Token отсутствует")
+
+    new_refresh_token = token_urlsafe(48)
+
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE jinaqly.auth_sessions
+                SET refresh_hash = %s
+                WHERE refresh_hash = %s
+                  AND expires_at > CURRENT_TIMESTAMP
+                RETURNING id, user_id, expires_at
+            """, (
+                hash_token(new_refresh_token),
+                hash_token(refresh_token)
+            ))
+
+            session = cur.fetchone()
+
+            if not session:
+                raise HTTPException(
+                    401,
+                    "Сессия истекла или недействительна"
+                )
+
+    token = create_access_token(
+        session["user_id"],
+        session["id"]
+    )
+
+    set_refresh_cookie(
+        response,
+        new_refresh_token,
+        session["expires_at"]
+    )
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": ACCESS_TOKEN_MINUTES * 60
     }
 
 
 def get_user_id(
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ):
-    if not credentials or credentials.credentials not in sessions:
+    if not credentials:
         raise HTTPException(401, "Войди в аккаунт")
 
-    return sessions[credentials.credentials]
+    token = credentials.credentials
+
+    with sessions_lock:
+        session = sessions.get(token)
+
+        if not session:
+            raise HTTPException(401, "Недействительный Access Token")
+
+        if session["expires_at"] <= datetime.now(timezone.utc):
+            sessions.pop(token, None)
+            raise HTTPException(401, "Access Token истёк")
+
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id
+                FROM jinaqly.auth_sessions
+                WHERE id = %s
+                  AND user_id = %s
+                  AND expires_at > CURRENT_TIMESTAMP
+            """, (
+                session["session_id"],
+                session["user_id"]
+            ))
+
+            if not cur.fetchone():
+                raise HTTPException(401, "Сессия завершена")
+
+    return session["user_id"]
 
 
 @app.get("/me")
@@ -181,12 +329,56 @@ def profile_me(user_id: int = Depends(get_user_id)):
 
 @app.post("/logout", status_code=204)
 def logout(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    refresh_token: str | None = Cookie(default=None)
 ):
-    if credentials:
-        sessions.pop(credentials.credentials, None)
+    session = None
+    revoked_ids = set()
 
-    return Response(status_code=204)
+    if credentials:
+        with sessions_lock:
+            session = sessions.get(credentials.credentials)
+
+    with connect() as conn:
+        with conn.cursor() as cur:
+            if refresh_token:
+                cur.execute("""
+                    DELETE FROM jinaqly.auth_sessions
+                    WHERE refresh_hash = %s
+                    RETURNING id
+                """, (hash_token(refresh_token),))
+
+                row = cur.fetchone()
+
+                if row:
+                    revoked_ids.add(row["id"])
+
+            if session:
+                cur.execute("""
+                    DELETE FROM jinaqly.auth_sessions
+                    WHERE id = %s
+                """, (session["session_id"],))
+
+                revoked_ids.add(session["session_id"])
+
+    with sessions_lock:
+        keys = [
+            key for key, value in sessions.items()
+            if value["session_id"] in revoked_ids
+        ]
+
+        for key in keys:
+            sessions.pop(key, None)
+
+    response = Response(status_code=204)
+    response.delete_cookie(
+        key="refresh_token",
+        path="/",
+        httponly=True,
+        samesite="strict"
+    )
+
+    return response
 
 
 def get_workspace_id(cur, user_id):
@@ -257,23 +449,20 @@ def get_accounts(user_id: int = Depends(get_user_id)):
             workspace_id = get_workspace_id(cur, user_id)
 
             cur.execute("""
-                SELECT
-                    id,
-                    workspace_id,
-                    name,
-                    kind,
-                    currency_code,
-                    opening_balance
-                FROM jinaqly.accounts
-                WHERE workspace_id = %s
-                ORDER BY id
+                SELECT a.id, a.workspace_id, a.name, a.kind,
+                       a.currency_code, a.opening_balance,
+                       b.balance
+                FROM jinaqly.accounts a
+                JOIN jinaqly.account_balances b
+                    ON b.account_id = a.id
+                    AND b.workspace_id = a.workspace_id
+                WHERE a.workspace_id = %s
+                ORDER BY a.id
             """, (workspace_id,))
 
             return cur.fetchall()
 
-
-# Накопления, долги и сотрудники
-
+        
 Currency = Literal["KZT", "USD", "EUR", "TRY"]
 
 
@@ -385,8 +574,6 @@ def install(app, connect, get_user_id, get_workspace_id):
         return cur.fetchone()["id"]
 
 
-    # Получение накоплений
-
     @app.get("/savings")
     def list_savings(user_id: int = Depends(get_user_id)):
         with connect() as conn, conn.cursor() as cur:
@@ -401,8 +588,6 @@ def install(app, connect, get_user_id, get_workspace_id):
 
             return cur.fetchall()
 
-
-    # Создание накопления
 
     @app.post("/savings", status_code=201)
     def create_savings(
@@ -472,8 +657,6 @@ def install(app, connect, get_user_id, get_workspace_id):
             )
 
 
-    # Получение долгов
-
     @app.get("/debts")
     def list_debts(user_id: int = Depends(get_user_id)):
         with connect() as conn, conn.cursor() as cur:
@@ -491,8 +674,6 @@ def install(app, connect, get_user_id, get_workspace_id):
 
             return cur.fetchall()
 
-
-    # Создание долга
 
     @app.post("/debts", status_code=201)
     def create_debt(
@@ -546,8 +727,6 @@ def install(app, connect, get_user_id, get_workspace_id):
             return cur.fetchone()
 
 
-    # Получение сотрудников
-
     @app.get("/employees")
     def list_employees(
         user_id: int = Depends(get_user_id)
@@ -572,8 +751,6 @@ def install(app, connect, get_user_id, get_workspace_id):
 
             return cur.fetchall()
 
-
-    # Добавление сотрудника
 
     @app.post("/employees", status_code=201)
     def create_employee(
@@ -617,3 +794,313 @@ def install(app, connect, get_user_id, get_workspace_id):
 
 
 install(app, connect, get_user_id, get_workspace_id)
+
+class OperationData(BaseModel):
+    kind: Literal["income", "expense", "transfer"]
+    account_id: int
+    category_id: int | None = None
+    destination_account_id: int | None = None
+    amount: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
+    note: str | None = Field(default=None, max_length=200)
+
+
+@app.post("/categories/defaults")
+def create_default_categories(user_id: int = Depends(get_user_id)):
+    defaults = {
+        "income": ["Зарплата", "Подарки", "Подработка", "Прочее"],
+        "expense": ["Продукты", "Транспорт", "Одежда", "Развлечения",
+                    "Здоровье", "Образование", "Прочее"]
+    }
+
+    with connect() as conn, conn.cursor() as cur:
+        wid = get_workspace_id(cur, user_id)
+
+        for kind, names in defaults.items():
+            for name in names:
+                cur.execute("""
+                    INSERT INTO jinaqly.categories
+                        (workspace_id, name, kind)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                """, (wid, name, kind))
+
+    return {"status": "ok"}
+
+
+@app.get("/categories")
+def get_categories(user_id: int = Depends(get_user_id)):
+    with connect() as conn, conn.cursor() as cur:
+        wid = get_workspace_id(cur, user_id)
+
+        cur.execute("""
+            SELECT id, name, kind
+            FROM jinaqly.categories
+            WHERE workspace_id = %s
+            ORDER BY name
+        """, (wid,))
+
+        return cur.fetchall()
+
+
+@app.get("/operations")
+def get_operations(user_id: int = Depends(get_user_id)):
+    with connect() as conn, conn.cursor() as cur:
+        wid = get_workspace_id(cur, user_id)
+
+        cur.execute("""
+            SELECT o.*, a.name AS account_name,
+                   c.name AS category_name,
+                   d.name AS destination_name
+            FROM jinaqly.operations o
+            JOIN jinaqly.accounts a
+                ON a.id = o.account_id
+                AND a.workspace_id = o.workspace_id
+            LEFT JOIN jinaqly.categories c
+                ON c.id = o.category_id
+                AND c.workspace_id = o.workspace_id
+            LEFT JOIN jinaqly.accounts d
+                ON d.id = o.destination_account_id
+                AND d.workspace_id = o.workspace_id
+            WHERE o.workspace_id = %s
+            ORDER BY o.occurred_on DESC, o.id DESC
+        """, (wid,))
+
+        return cur.fetchall()
+
+
+@app.post("/operations", status_code=201)
+def create_operation(
+    data: OperationData,
+    user_id: int = Depends(get_user_id)
+):
+    with connect() as conn, conn.cursor() as cur:
+        wid = get_workspace_id(cur, user_id)
+
+        cur.execute("""
+            SELECT id, currency_code
+            FROM jinaqly.accounts
+            WHERE id = %s AND workspace_id = %s
+        """, (data.account_id, wid))
+
+        account = cur.fetchone()
+
+        if not account:
+            raise HTTPException(404, "Счёт не найден")
+
+        currency = account["currency_code"]
+        destination = None
+
+        if data.kind == "transfer":
+            cur.execute("""
+                SELECT balance
+                FROM jinaqly.account_balances
+                WHERE account_id = %s
+                  AND workspace_id = %s
+            """, (data.account_id, wid))
+
+            source_balance = cur.fetchone()
+
+            if not source_balance or source_balance["balance"] < data.amount:
+                raise HTTPException(400, "Недостаточно средств")
+            if data.account_id == data.destination_account_id:
+                raise HTTPException(400, "Выберите разные счета")
+
+            cur.execute("""
+                SELECT id, currency_code
+                FROM jinaqly.accounts
+                WHERE id = %s AND workspace_id = %s
+            """, (data.destination_account_id, wid))
+
+            destination = cur.fetchone()
+
+            if not destination:
+                raise HTTPException(404, "Счёт получателя не найден")
+
+            if destination["currency_code"] != currency:
+                raise HTTPException(
+                    400, "Выберите счета с одинаковой валютой"
+                )
+
+        else:
+            cur.execute("""
+                SELECT id
+                FROM jinaqly.categories
+                WHERE id = %s AND workspace_id = %s
+                  AND kind = %s
+            """, (data.category_id, wid, data.kind))
+
+            if not cur.fetchone():
+                raise HTTPException(400, "Выберите категорию")
+
+        cur.execute("""
+            INSERT INTO jinaqly.operations (
+                workspace_id, kind, account_id,
+                category_id, amount, currency_code,
+                destination_account_id,
+                destination_amount,
+                destination_currency_code, note
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+        """, (
+            wid,
+            data.kind,
+            data.account_id,
+            None if destination else data.category_id,
+            data.amount,
+            currency,
+            destination["id"] if destination else None,
+            data.amount if destination else None,
+            currency if destination else None,
+            data.note
+        ))
+
+        return cur.fetchone()
+
+
+class OperationUpdate(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
+    note: str | None = Field(default=None, max_length=200)
+
+@app.patch("/operations/{operation_id}")
+def update_operation(
+    operation_id: int,
+    data: OperationUpdate,
+    user_id: int = Depends(get_user_id)
+):
+    with connect() as conn, conn.cursor() as cur:
+        wid = get_workspace_id(cur, user_id)
+
+        cur.execute("""
+            UPDATE jinaqly.operations
+            SET amount = %s,
+                note = %s,
+                destination_amount = CASE
+                    WHEN kind = 'transfer' THEN %s
+                    ELSE NULL
+                END
+            WHERE id = %s AND workspace_id = %s
+              AND (kind <> 'transfer'
+                   OR currency_code = destination_currency_code)
+            RETURNING id
+        """, (
+            data.amount,
+            data.note,
+            data.amount,
+            operation_id,
+            wid
+        ))
+
+        result = cur.fetchone()
+
+        if not result:
+            raise HTTPException(404, "Операция не найдена или недоступна для изменения")
+
+        return result
+
+
+@app.delete("/operations/{operation_id}", status_code=204)
+def delete_operation(
+    operation_id: int,
+    user_id: int = Depends(get_user_id)
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            wid = get_workspace_id(cur, user_id)
+
+            cur.execute("""
+                DELETE FROM jinaqly.operations
+                WHERE id = %s AND workspace_id = %s
+                RETURNING id
+            """, (operation_id, wid))
+
+            if not cur.fetchone():
+                raise HTTPException(404, "Операция не найдена")
+
+    except IntegrityError:
+        raise HTTPException(409, "Операция связана с другими записями")
+
+    return Response(status_code=204)
+
+
+class BudgetData(BaseModel):
+    category_id: int
+    limit_amount: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
+    currency_code: Currency = "KZT"
+
+
+@app.post("/budgets", status_code=201)
+def create_budget(
+    data: BudgetData,
+    user_id: int = Depends(get_user_id)
+):
+    with connect() as conn, conn.cursor() as cur:
+        wid = get_workspace_id(cur, user_id)
+
+        cur.execute("""
+            SELECT id FROM jinaqly.categories
+            WHERE id = %s AND workspace_id = %s
+              AND kind = 'expense'
+        """, (data.category_id, wid))
+
+        if not cur.fetchone():
+            raise HTTPException(400, "Выберите категорию расходов")
+
+        cur.execute("""
+            INSERT INTO jinaqly.budgets (
+                workspace_id, category_id,
+                month_start, currency_code, limit_amount
+            )
+            VALUES (
+                %s, %s,
+                date_trunc('month', CURRENT_DATE)::date,
+                %s, %s
+            )
+            ON CONFLICT (
+                workspace_id, category_id,
+                month_start, currency_code
+            )
+            DO UPDATE SET limit_amount = EXCLUDED.limit_amount
+            RETURNING id
+        """, (
+            wid,
+            data.category_id,
+            data.currency_code,
+            data.limit_amount
+        ))
+
+        return cur.fetchone()
+
+
+@app.get("/budgets")
+def get_budgets(user_id: int = Depends(get_user_id)):
+    with connect() as conn, conn.cursor() as cur:
+        wid = get_workspace_id(cur, user_id)
+
+        cur.execute("""
+            SELECT b.id, b.limit_amount, b.currency_code,
+                   c.name AS category_name,
+                   COALESCE(SUM(o.amount), 0) AS spent,
+                   b.limit_amount - COALESCE(SUM(o.amount), 0)
+                       AS remaining
+            FROM jinaqly.budgets b
+            JOIN jinaqly.categories c
+                ON c.id = b.category_id
+                AND c.workspace_id = b.workspace_id
+            LEFT JOIN jinaqly.operations o
+                ON o.category_id = b.category_id
+                AND o.workspace_id = b.workspace_id
+                AND o.currency_code = b.currency_code
+                AND o.kind = 'expense'
+                AND o.occurred_on >= b.month_start
+                AND o.occurred_on <
+                    b.month_start + INTERVAL '1 month'
+            WHERE b.workspace_id = %s
+              AND b.month_start =
+                  date_trunc('month', CURRENT_DATE)::date
+            GROUP BY b.id, b.limit_amount,
+                     b.currency_code, c.name
+            ORDER BY b.id
+        """, (wid,))
+
+        return cur.fetchall()
